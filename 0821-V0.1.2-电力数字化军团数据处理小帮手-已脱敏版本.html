@@ -1,0 +1,1134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>电力数字化军团数据处理小帮手 (V0.1.2)</title>
+    <!-- 引入Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入SheetJS库 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- 引入ECharts库 -->
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.3.3/dist/echarts.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', '微软雅黑', Arial, sans-serif;
+        }
+        .tab-active {
+            border-color: #C7000B;
+            color: #C7000B;
+            font-weight: 600;
+        }
+        .tab-inactive {
+            border-color: transparent;
+            color: #4b5563;
+        }
+        .content-hidden {
+            display: none;
+        }
+        .filter-btn-active {
+            background-color: #C7000B;
+            color: white;
+        }
+        .filter-btn-inactive {
+            background-color: #f3f4f6;
+            color: #374151;
+        }
+        .cell-truncate {
+            max-width: 150px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            cursor: pointer;
+        }
+        /* 加载动画样式 (适配主程序风格) */
+        .loader {
+            border: 5px solid #f3f3f3;
+            border-top: 5px solid #C7000B;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800">
+
+    <!-- 页面容器 -->
+    <div class="container mx-auto p-4 sm:p-6 lg:p-8">
+
+        <!-- 头部标题 -->
+        <header class="mb-6">
+            <h1 class="text-3xl font-bold text-gray-900">电力数字化军团数据处理小帮手 (V0.1.2)</h1>
+            <p class="text-md text-gray-600 mt-2">作者：王泽宇  |  导师：***</p>
+        </header>
+
+        <!-- Tab导航 -->
+        <div class="mb-6 border-b border-gray-200">
+            <nav class="flex flex-col" id="tab-container"></nav>
+        </div>
+
+        <!-- Tab内容区域 -->
+        <main id="content-container" class="bg-white p-6 rounded-lg shadow-sm min-h-[500px]"></main>
+
+    </div>
+
+    <!-- 用于显示完整单元格内容的模态框 -->
+    <div id="content-modal" class="content-hidden fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
+        <div class="relative top-20 mx-auto p-5 border w-11/12 md:w-1/2 shadow-lg rounded-md bg-white">
+            <div class="mt-3 text-center">
+                <h3 class="text-lg leading-6 font-medium text-gray-900">完整内容</h3>
+                <div class="mt-2 px-7 py-3">
+                    <p id="modal-text" class="text-sm text-gray-500 break-words"></p>
+                </div>
+                <div class="items-center px-4 py-3">
+                    <button id="close-modal-btn" class="px-4 py-2 bg-red-600 text-white text-base font-medium rounded-md w-full shadow-sm hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500">
+                        关闭
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            // Data storage variables
+            let eplusHighLevelRawData = null; 
+            let highLevelFilteredData = null; 
+            let eplusVisitRawData = null;
+            let visitFilteredData = null;
+            let granularRawData = null; // 新增：用于存储颗粒化材料数据
+            let granularMonthlyUpdateData = {}; // 新增：用于存储颗粒化材料月度更新数据
+            
+            // Chart instances
+            let highLevelChartInstance = null;
+            let visitChartInstance = null;
+            let distributionChartInstance = null;
+
+            // Filter states for high-level analysis
+            let activeRegionFilter = 'all';
+            let activeLegionFilter = 'ignore';
+            
+            const tabsData = {
+                "已实现功能": [
+                    { id: 'eplus-high-level', name: 'eplus高层交流数据分析' },
+                    { id: 'eplus-company-visit', name: 'eplus公司考察数据分析' },
+                    { id: 'granular-data', name: '颗粒化材料导出数据' }, // 功能移动到此
+                    { id: 'legion-personnel', name: '军团人员/领导名单' },
+                    { id: 'update-log', name: '更新日志' }
+                ],
+                "等待开发的功能": [
+                    { id: 'mol-data', name: 'MOL导出数据' },
+                    { id: 'office-list', name: '13+1 代表处名单' },
+                    { id: 'monthly-report', name: '月报（国内、海外）' },
+                    { id: 'special-report', name: '13+1专报' }
+                ]
+            };
+
+            const personnelData = [
+                { staffId: '00123456', name: '张三', department: '电力数字化军团解决方案一部', team: '欧洲解决方案团队', notes: '解决方案架构师, AT' },
+                { staffId: '00234567', name: '李四', department: '电力数字化军团解决方案二部', team: '拉美解决方案团队', notes: '客户经理' },
+                { staffId: '00345678', name: '王五', department: '电力数字化军团MKT部', team: '市场洞察团队', notes: '市场分析师' },
+                { staffId: '00456789', name: '赵六', department: '电力数字化军团解决方案一部', team: '亚太解决方案团队', notes: '产品经理, 片总' },
+                { staffId: '00567890', name: '孙七', department: '电力数字化军团MKT部', team: '品牌宣传团队', notes: '行销经理' },
+                { staffId: '00678901', name: '周八', department: '电力数字化军团解决方案二部', team: '非洲解决方案团队', notes: '解决方案架构师' },
+                { staffId: '00789012', name: '吴九', department: '电力数字化军团解决方案一部', team: '欧洲解决方案团队', notes: '测试工程师' },
+                { staffId: '00890123', name: '郑十', department: '电力数字化军团MKT部', team: '市场洞察团队', notes: '数据分析师, 欧洲电力专家' },
+];
+
+            const tabContainer = document.getElementById('tab-container');
+            const contentContainer = document.getElementById('content-container');
+            let activeTabId = tabsData["已实现功能"][0].id;
+
+            const modal = document.getElementById('content-modal');
+            const modalText = document.getElementById('modal-text');
+            const closeModalBtn = document.getElementById('close-modal-btn');
+
+            closeModalBtn.onclick = () => modal.classList.add('content-hidden');
+            window.onclick = (event) => {
+                if (event.target == modal) {
+                    modal.classList.add('content-hidden');
+                }
+            }
+
+            window.showFullContent = function(element) {
+                modalText.textContent = element.textContent;
+                modal.classList.remove('content-hidden');
+            }
+            
+            function initializeTabs() {
+                Object.keys(tabsData).forEach(groupName => {
+                    const groupWrapper = document.createElement('div');
+                    const groupTitle = document.createElement('h3');
+                    
+                    if(groupName === "已实现功能") {
+                        groupTitle.className = 'text-sm font-semibold text-red-700 uppercase tracking-wider w-full pb-2 pt-2 border-t border-red-200';
+                    } else {
+                        groupTitle.className = 'text-sm font-semibold text-gray-500 uppercase tracking-wider w-full pb-2 pt-4';
+                    }
+                    
+                    groupTitle.textContent = groupName;
+                    groupWrapper.appendChild(groupTitle);
+                    
+                    const buttonsWrapper = document.createElement('div');
+                    buttonsWrapper.className = 'flex flex-wrap items-center -mb-px';
+                    
+                    tabsData[groupName].forEach(tabInfo => {
+                        const tabButton = document.createElement('a');
+                        tabButton.href = '#';
+                        tabButton.id = `tab-${tabInfo.id}`;
+                        tabButton.className = 'tab-inactive inline-block p-4 border-b-2 rounded-t-lg transition-colors duration-200';
+                        tabButton.textContent = tabInfo.name;
+                        tabButton.onclick = (e) => { e.preventDefault(); switchTab(tabInfo.id); };
+                        buttonsWrapper.appendChild(tabButton);
+
+                        const contentPanel = document.createElement('div');
+                        contentPanel.id = `content-${tabInfo.id}`;
+                        contentPanel.className = 'content-hidden';
+                        
+                        populateContentPanel(contentPanel, tabInfo);
+                        contentContainer.appendChild(contentPanel);
+
+                        // Add event listeners for file inputs
+                        const fileInput = contentPanel.querySelector(`#file-input-${tabInfo.id}`);
+                        if (fileInput) {
+                            fileInput.addEventListener('change', (event) => handleFile(event, tabInfo.id));
+                        }
+                        
+                        // Add event listener for toggle button
+                        const toggleBtn = contentPanel.querySelector(`#toggle-details-btn-${tabInfo.id}`);
+                        if (toggleBtn) {
+                            toggleBtn.addEventListener('click', () => {
+                                const analysisResult = contentPanel.querySelector(`#analysis-result-${tabInfo.id}`);
+                                if (analysisResult) analysisResult.classList.toggle('content-hidden');
+                            });
+                        }
+                    });
+                    
+                    groupWrapper.appendChild(buttonsWrapper);
+                    tabContainer.appendChild(groupWrapper);
+                });
+                
+                renderPersonnelTable();
+                document.getElementById('filter-staffId')?.addEventListener('input', renderPersonnelTable);
+                document.getElementById('filter-name')?.addEventListener('input', renderPersonnelTable);
+                document.getElementById('filter-department')?.addEventListener('input', renderPersonnelTable);
+                document.getElementById('filter-team')?.addEventListener('input', renderPersonnelTable);
+                document.getElementById('filter-notes')?.addEventListener('input', renderPersonnelTable);
+
+                switchTab(activeTabId);
+            }
+
+            function populateContentPanel(panel, tabInfo) {
+                const commonUploadHTML = (tabId, title) => `
+                    <h2 class="text-2xl font-semibold mb-4">${title}</h2>
+                    <p class="text-gray-600 mb-4">请选择对应的Excel文件进行上传和处理。</p>
+                    <div class="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center">
+                        <input type="file" id="file-input-${tabId}" accept=".xlsx, .xls" class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-red-50 file:text-red-700 hover:file:bg-red-100 cursor-pointer"/>
+                    </div>
+                    <div id="file-info-${tabId}" class="mt-6"></div>
+                    <div id="controls-${tabId}" class="mt-4"></div>
+                    <div id="stats-tables-container-${tabId}" class="mt-6"></div>
+                    <div id="filter-controls-container-${tabId}" class="mt-6 content-hidden"></div>
+                    <div id="chart-container-${tabId}" class="mt-8" style="width: 100%; height: 400px;"></div>
+                    <div id="details-container-${tabId}" class="mt-6 content-hidden">
+                        <button id="toggle-details-btn-${tabId}" class="bg-gray-200 text-gray-800 font-bold py-2 px-4 rounded hover:bg-gray-300 transition-colors duration-200 w-full text-center">展开/折叠 详细数据 (仅显示关键列)</button>
+                        <div id="analysis-result-${tabId}" class="mt-4 content-hidden"></div>
+                    </div>`;
+
+                switch(tabInfo.id) {
+                    case 'eplus-high-level':
+                        panel.innerHTML = commonUploadHTML(tabInfo.id, 'eplus高层交流数据分析');
+                        break;
+                    case 'eplus-company-visit':
+                        panel.innerHTML = commonUploadHTML(tabInfo.id, 'eplus公司考察数据分析');
+                        break;
+                    case 'granular-data': // 新增功能面板
+                        panel.innerHTML = `
+                            <h2 class="text-2xl font-semibold mb-4">颗粒化材料导出数据</h2>
+                            <p class="text-gray-600 mb-4">请选择对应的Excel文件进行上传和处理。</p>
+                            
+                            <!-- 上传区域 -->
+                            <div class="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center mb-6">
+                                <input type="file" id="file-input-${tabInfo.id}" accept=".xlsx, .xls" class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-red-50 file:text-red-700 hover:file:bg-red-100 cursor-pointer"/>
+                            </div>
+                            <div id="file-info-${tabInfo.id}" class="mt-6"></div>
+                            <div id="controls-${tabInfo.id}" class="mt-4"></div>
+                            <div id="loading-${tabInfo.id}" class="content-hidden flex flex-col items-center justify-center mt-6">
+                            </div>
+                            <div id="error-message-${tabInfo.id}" class="content-hidden mt-4 p-3 bg-red-100 text-red-700 border border-red-300 rounded-lg"></div>
+
+                            <!-- 结果展示区域 -->
+                            <div id="results-container-${tabInfo.id}" class="content-hidden mt-8">
+                                <h2 class="text-2xl font-semibold mb-6 text-center">核心指标总览</h2>
+                                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                    <div class="bg-white p-6 rounded-lg shadow-sm border border-gray-200 flex flex-col justify-between">
+                                        <div>
+                                            <h3 class="text-lg font-semibold text-gray-600">子专题总数</h3>
+                                            <p class="text-gray-500 text-sm">“自定义目录路径”种类数</p>
+                                        </div>
+                                        <p id="total-subtopics-${tabInfo.id}" class="text-5xl font-bold text-red-700 mt-4 text-right">0</p>
+                                    </div>
+                                    <div class="bg-white p-6 rounded-lg shadow-sm border border-gray-200 flex flex-col justify-between">
+                                        <div>
+                                            <h3 class="text-lg font-semibold text-gray-600">颗粒化材料总数</h3>
+                                            <p class="text-gray-500 text-sm">截至当期颗粒化材料总数</p>
+                                        </div>
+                                        <p id="total-materials-${tabInfo.id}" class="text-5xl font-bold text-red-700 mt-4 text-right">0</p>
+                                    </div>
+                                    <div class="bg-white p-6 rounded-lg shadow-sm border border-gray-200 flex flex-col justify-between">
+                                        <div>
+                                            <h3 class="text-lg font-semibold text-gray-600">总浏览量</h3>
+                                            <p class="text-gray-500 text-sm">截至当期所有的颗粒化材料浏览量总数</p>
+                                        </div>
+                                        <p id="total-views-${tabInfo.id}" class="text-5xl font-bold text-red-700 mt-4 text-right">0</p>
+                                    </div>
+                                    <div class="bg-white p-6 rounded-lg shadow-sm border border-gray-200 flex flex-col justify-between">
+                                        <div>
+                                            <h3 class="text-lg font-semibold text-gray-600">总下载量</h3>
+                                            <p class="text-gray-500 text-sm">截至当期所有的颗粒化材料下载量总数</p>
+                                        </div>
+                                        <p id="total-downloads-${tabInfo.id}" class="text-5xl font-bold text-red-700 mt-4 text-right">0</p>
+                                    </div>
+                                    <div class="bg-white p-6 rounded-lg shadow-sm border border-gray-200 flex flex-col justify-between md:col-span-2 lg:col-span-1">
+                                        <div>
+                                            <h3 class="text-lg font-semibold text-gray-600">当月更新材料数</h3>
+                                            <p class="text-gray-500 text-sm">您可以选择月份查看当月更新的颗粒化材料数</p>
+                                            <select id="month-selector-${tabInfo.id}" class="mt-2 w-full p-2 border border-gray-300 rounded-md"></select>
+                                        </div>
+                                        <p id="monthly-updates-${tabInfo.id}" class="text-5xl font-bold text-red-700 mt-4 text-right">0</p>
+                                    </div>
+                                </div>
+
+                            <!-- 颗粒化材料下载整体分布图表 -->
+                                <div class="mt-8 bg-white p-6 rounded-lg shadow-sm border border-gray-200">
+                                    <h3 class="text-xl font-semibold text-gray-800 mb-4">CXO颗粒化材料下载整体分布</h3>
+                                    <div id="distribution-table-${tabInfo.id}" class="mb-6"></div>
+                                    <div id="distribution-chart-${tabInfo.id}" style="width: 100%; height: 500px;"></div>
+                                </div>
+                            </div>`;
+                        break;
+                    case 'legion-personnel':
+                        panel.innerHTML = `<h2 class="text-2xl font-semibold mb-4">军团人员/领导名单</h2>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 mb-6 p-4 border rounded-lg bg-gray-50">
+                                <input type="text" id="filter-staffId" placeholder="按工号筛选..." class="p-2 border rounded-md text-sm">
+                                <input type="text" id="filter-name" placeholder="按姓名筛选..." class="p-2 border rounded-md text-sm">
+                                <input type="text" id="filter-department" placeholder="按四级部门筛选..." class="p-2 border rounded-md text-sm">
+                                <input type="text" id="filter-team" placeholder="按归属团队筛选..." class="p-2 border rounded-md text-sm">
+                                <input type="text" id="filter-notes" placeholder="按备注筛选..." class="p-2 border rounded-md text-sm">
+                            </div>
+                            <div class="overflow-x-auto border border-gray-200 rounded-lg">
+                                <table class="min-w-full text-sm">
+                                    <thead class="bg-gray-100 font-semibold">
+                                        <tr>
+                                            <th class="p-2 text-left">工号</th>
+                                            <th class="p-2 text-left">姓名</th>
+                                            <th class="p-2 text-left">四级部门名称</th>
+                                            <th class="p-2 text-left">实际归属团队</th>
+                                            <th class="p-2 text-left">备注</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="personnel-table-body" class="divide-y divide-gray-200"></tbody>
+                                </table>
+                            </div>`;
+                        break;
+                    case 'update-log':
+                        panel.innerHTML = `<h2 class="text-2xl font-semibold mb-4">更新日志</h2>
+                            <div class="space-y-6">
+                                <div class="border-l-4 border-red-600 pl-4">
+                                    <p class="font-semibold text-gray-900">版本 0.1.2 (2025-08-21)</p>
+                                    <ul class="list-disc list-inside mt-2 text-gray-700 space-y-1">
+                                        <li><b>新增"颗粒化材料导出数据"功能</b>：支持上传颗粒化材料导出数据Excel，自动计算并展示核心指标仪表盘，包括子专题总数、材料总数、总浏览/下载量以及月度更新材料数。</li>
+                                        <li><b>新增"CXO颗粒化材料下载整体分布"功能</b>：基于"自定义目录路径"字段统计各类别的浏览量和下载量，生成分布表格和簇状柱形图，直观展示材料类别的受欢迎程度。</li>
+                                    </ul>
+                                </div>
+                                <div class="border-l-4 border-gray-400 pl-4">
+                                    <p class="font-semibold text-gray-900">版本 0.1.1 (2025-08-15)</p>
+                                    <ul class="list-disc list-inside mt-2 text-gray-700 space-y-1">
+                                        <li><b>新增“eplus公司考察数据分析”功能</b>：支持上传公司考察记录Excel，自动筛选并按月度、境内外维度进行统计分析，生成统计报表、详细数据列表和可视化图表。</li>
+                                        <li>优化日期处理逻辑，能够从包含多个日期的单元格中准确提取第一个有效日期进行分析。</li>
+                                        <li>代码结构优化，为不同分析模块创建了独立的数据处理和图表渲染函数，提高了可维护性。</li>
+                                    </ul>
+                                </div>
+                                <div class="border-l-4 border-gray-400 pl-4">
+                                    <p class="font-semibold text-gray-900">版本 0.1.0 (2025-08-15)</p>
+                                    <ul class="list-disc list-inside mt-2 text-gray-700 space-y-1">
+                                        <li>项目正式进入 V0.1.0 阶段。</li>
+                                        <li>重命名“eplus导出数据分析”为“eplus高层交流数据分析”。</li>
+                                        <li>为“eplus公司考察数据分析”功能模块创建占位。</li>
+                                    </ul>
+                                </div>
+                                <div class="border-l-4 border-gray-400 pl-4">
+                                    <p class="font-semibold text-gray-900">版本 0.0.4 (2025-08-15)</p>
+                                    <ul class="list-disc list-inside mt-2 text-gray-700 space-y-1">
+                                        <li><b>新增“军团领导”定义与分析</b>：通过关联“军团人员名单”，实现对“军团领导参与”活动的深度分析。</li>
+                                        <li><b>新增“仅军团领导参与”筛选</b>：提供更精细的数据下钻维度。</li>
+                                        <li><b>新增“军团领导参与-高层交流月度统计”报表</b>，洞察领导层活动趋势。</li>
+                                        <li><b>界面重构</b>：将功能模块重组为“已实现功能”和“等待开发的功能”，并优化Tab导航栏排版。</li>
+                                        <li><b>新增“更新日志”专属Tab</b>，完整保留所有历史版本记录。</li>
+                                    </ul>
+                                </div>
+                                <div class="border-l-4 border-gray-400 pl-4">
+                                    <p class="font-semibold text-gray-900">版本 0.0.3 (2025-08-14)</p>
+                                    <ul class="list-disc list-inside mt-2 text-gray-700 space-y-1">
+                                        <li>新增核心统计报表、折叠详情与“军团参与”筛选等核心功能。</li>
+                                        <li>核心逻辑与区域定义重构，全面转向代码解决方案。</li>
+                                    </ul>
+                                </div>
+                                <div class="border-l-4 border-gray-400 pl-4">
+                                    <p class="font-semibold text-gray-900">版本 0.0.2 (2025-08-12)</p>
+                                    <ul class="list-disc list-inside mt-2 text-gray-700 space-y-1">
+                                        <li>初步实现“高层交流分析”功能、多维度区域筛选及月度分布堆叠柱状图。</li>
+                                    </ul>
+                                </div>
+                                <div class="border-l-4 border-gray-400 pl-4">
+                                    <p class="font-semibold text-gray-900">版本 0.0.1 (2025-08-11)</p>
+                                    <ul class="list-disc list-inside mt-2 text-gray-700 space-y-1">
+                                        <li>上线基础框架，支持Tab页切换及文件上传。</li>
+                                    </ul>
+                                </div>
+                            </div>`;
+                        break;
+                    default: // Waiting for development
+                        panel.innerHTML = `<h2 class="text-2xl font-semibold mb-4">${tabInfo.name}</h2>
+                            <div class="text-center py-10">
+                                <svg class="mx-auto h-12 w-12 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                                    <path vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V7a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                </svg>
+                                <h3 class="mt-2 text-sm font-medium text-gray-900">功能开发中</h3>
+                                <p class="mt-1 text-sm text-gray-500">此功能模块正在规划与开发中，敬请期待。</p>
+                            </div>`;
+                }
+            }
+
+            function renderPersonnelTable() {
+                const tableBody = document.getElementById('personnel-table-body');
+                if (!tableBody) return;
+                const filters = {
+                    staffId: document.getElementById('filter-staffId')?.value.toLowerCase() || '',
+                    name: document.getElementById('filter-name')?.value.toLowerCase() || '',
+                    department: document.getElementById('filter-department')?.value.toLowerCase() || '',
+                    team: document.getElementById('filter-team')?.value.toLowerCase() || '',
+                    notes: document.getElementById('filter-notes')?.value.toLowerCase() || ''
+                };
+                const filteredData = personnelData.filter(person => Object.keys(filters).every(key => (person[key] || '').toString().toLowerCase().includes(filters[key])));
+                tableBody.innerHTML = filteredData.map(person => `
+                    <tr class="hover:bg-gray-50">
+                        <td class="p-2">${person.staffId}</td>
+                        <td class="p-2">${person.name}</td>
+                        <td class="p-2">${person.department}</td>
+                        <td class="p-2">${person.team}</td>
+                        <td class="p-2">${person.notes}</td>
+                    </tr>
+                `).join('');
+            }
+            
+            function switchTab(newTabId) {
+                activeTabId = newTabId;
+                document.querySelectorAll('#tab-container a').forEach(button => {
+                    button.classList.toggle('tab-active', button.id === `tab-${activeTabId}`);
+                    button.classList.toggle('tab-inactive', button.id !== `tab-${activeTabId}`);
+                });
+                document.querySelectorAll('#content-container > div').forEach(panel => {
+                    panel.classList.toggle('content-hidden', panel.id !== `content-${activeTabId}`);
+                });
+            }
+
+            function handleFile(event, tabId) {
+                const file = event.target.files[0];
+                const fileInfoContainer = document.getElementById(`file-info-${tabId}`);
+                const controlsContainer = document.getElementById(`controls-${tabId}`);
+                const statsContainer = document.getElementById(`stats-tables-container-${tabId}`);
+                const filterControlsContainer = document.getElementById(`filter-controls-container-${tabId}`);
+                const detailsContainer = document.getElementById(`details-container-${tabId}`);
+                const resultsContainer = document.getElementById(`results-container-${tabId}`); // For granular data
+
+                // Reset UI elements for the current tab
+                const resetUI = () => {
+                    if (fileInfoContainer) fileInfoContainer.innerHTML = '';
+                    if (controlsContainer) controlsContainer.innerHTML = '';
+                    if (statsContainer) statsContainer.innerHTML = '';
+                    if (filterControlsContainer) filterControlsContainer.classList.add('content-hidden');
+                    if (detailsContainer) detailsContainer.classList.add('content-hidden');
+                    if (resultsContainer) resultsContainer.classList.add('content-hidden'); // For granular data
+                };
+                
+                resetUI();
+
+                if (!file) {
+                    if (tabId === 'eplus-high-level') { eplusHighLevelRawData = null; highLevelFilteredData = null; }
+                    if (tabId === 'eplus-company-visit') { eplusVisitRawData = null; visitFilteredData = null; }
+                    if (tabId === 'granular-data') { granularRawData = null; }
+                    return;
+                }
+
+                fileInfoContainer.innerHTML = `<p class="text-sm text-gray-700">已选择文件: <span class="font-semibold">${file.name}</span></p>`;
+
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    try {
+                        const data = new Uint8Array(e.target.result);
+                        const workbook = XLSX.read(data, { type: 'array' });
+                        const firstSheetName = workbook.SheetNames[0];
+                        const worksheet = workbook.Sheets[firstSheetName];
+                        // For granular data, we need JSON objects. For others, arrays are fine.
+                        const jsonData = (tabId === 'granular-data') 
+                            ? XLSX.utils.sheet_to_json(worksheet)
+                            : XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+
+                        if (tabId === 'eplus-high-level') {
+                            eplusHighLevelRawData = jsonData;
+                            controlsContainer.innerHTML = `<button id="analyze-high-level-btn" class="bg-red-700 text-white font-bold py-2 px-4 rounded hover:bg-red-800 transition-colors duration-200">1. 分析高层交流数据</button>`;
+                            filterControlsContainer.innerHTML = `<div class="flex flex-wrap gap-x-8 gap-y-4 items-center">
+                                    <div id="region-filter-container">
+                                        <span class="text-sm font-semibold mr-2">2. 按区域筛选:</span>
+                                        <button id="filter-all" class="filter-btn-active text-sm font-semibold py-1 px-3 rounded-md mr-2 transition-colors duration-200">全部</button>
+                                        <button id="filter-mainland" class="filter-btn-inactive text-sm font-semibold py-1 px-3 rounded-md mr-2 transition-colors duration-200">中国大陆</button>
+                                        <button id="filter-overseas" class="filter-btn-inactive text-sm font-semibold py-1 px-3 rounded-md mr-2 transition-colors duration-200">海外</button>
+                                        <button id="filter-13plus1" class="filter-btn-inactive text-sm font-semibold py-1 px-3 rounded-md mr-2 transition-colors duration-200">13+1</button>
+                                    </div>
+                                    <div class="flex items-center">
+                                        <input type="checkbox" id="consider-legion-checkbox" class="h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-500">
+                                        <label for="consider-legion-checkbox" class="ml-2 text-sm font-semibold">3. 按军团参与度筛选</label>
+                                    </div>
+                                    <div id="legion-filter-options-container" class="content-hidden ml-4">
+                                        <button id="filter-legion-all" class="filter-btn-active text-sm font-semibold py-1 px-3 rounded-md mr-2 transition-colors duration-200">全部参与</button>
+                                        <button id="filter-legion-yes" class="filter-btn-inactive text-sm font-semibold py-1 px-3 rounded-md mr-2 transition-colors duration-200">仅人员参与</button>
+                                        <button id="filter-legion-leader" class="filter-btn-inactive text-sm font-semibold py-1 px-3 rounded-md mr-2 transition-colors duration-200">有领导参与</button>
+                                    </div>
+                                </div>`;
+                            document.getElementById('analyze-high-level-btn').addEventListener('click', analyzeHighLevelData);
+                            document.getElementById('filter-all').addEventListener('click', () => { activeRegionFilter = 'all'; renderHighLevelAnalysisResult(); });
+                            document.getElementById('filter-mainland').addEventListener('click', () => { activeRegionFilter = 'mainland'; renderHighLevelAnalysisResult(); });
+                            document.getElementById('filter-overseas').addEventListener('click', () => { activeRegionFilter = 'overseas'; renderHighLevelAnalysisResult(); });
+                            document.getElementById('filter-13plus1').addEventListener('click', () => { activeRegionFilter = '13plus1'; renderHighLevelAnalysisResult(); });
+                            document.getElementById('filter-legion-all').addEventListener('click', () => { activeLegionFilter = 'all'; renderHighLevelAnalysisResult(); });
+                            document.getElementById('filter-legion-yes').addEventListener('click', () => { activeLegionFilter = 'yes'; renderHighLevelAnalysisResult(); });
+                            document.getElementById('filter-legion-leader').addEventListener('click', () => { activeLegionFilter = 'leader'; renderHighLevelAnalysisResult(); });
+                            document.getElementById('consider-legion-checkbox').addEventListener('change', (event) => {
+                                document.getElementById('legion-filter-options-container').classList.toggle('content-hidden', !event.target.checked);
+                                activeLegionFilter = event.target.checked ? 'all' : 'ignore';
+                                renderHighLevelAnalysisResult();
+                            });
+                        } else if (tabId === 'eplus-company-visit') {
+                            eplusVisitRawData = jsonData;
+                            controlsContainer.innerHTML = `<button id="analyze-visit-btn" class="bg-red-700 text-white font-bold py-2 px-4 rounded hover:bg-red-800 transition-colors duration-200">分析公司考察数据</button>`;
+                            document.getElementById('analyze-visit-btn').addEventListener('click', analyzeVisitData);
+                        } else if (tabId === 'granular-data') {
+                            granularRawData = jsonData;
+                            controlsContainer.innerHTML = `<button id="analyze-granular-btn" class="bg-red-700 text-white font-bold py-2 px-4 rounded hover:bg-red-800 transition-colors duration-200">生成报告</button>`;
+                            document.getElementById('analyze-granular-btn').addEventListener('click', () => processGranularData(tabId));
+                        }
+                    } catch (error) {
+                        console.error("File processing failed:", error);
+                        controlsContainer.innerHTML = `<p class="text-red-600">文件解析失败，请确保上传了正确的Excel文件。</p>`;
+                    }
+                };
+                reader.readAsArrayBuffer(file);
+            }
+
+            // --- Granular Material Analysis Functions (NEW) ---
+            function processGranularData(tabId) {
+                const loadingIndicator = document.getElementById(`loading-${tabId}`);
+                const resultsContainer = document.getElementById(`results-container-${tabId}`);
+                const errorMessageDiv = document.getElementById(`error-message-${tabId}`);
+                const controlsBtn = document.querySelector(`#controls-${tabId} button`);
+
+                const showError = (message) => {
+                    errorMessageDiv.textContent = message;
+                    errorMessageDiv.classList.remove('content-hidden');
+                };
+
+                if (!granularRawData) {
+                    showError("请先选择一个有效的Excel文件。");
+                    return;
+                }
+
+                loadingIndicator.classList.remove('content-hidden');
+                resultsContainer.classList.add('content-hidden');
+                errorMessageDiv.classList.add('content-hidden');
+                if(controlsBtn) controlsBtn.disabled = true;
+
+                // Use a timeout to allow the UI to update and show the loader
+                setTimeout(() => {
+                    try {
+                        const data = granularRawData;
+                        const requiredColumns = ['文档更新时间', '自定义目录路径', '文档浏览量', '文档下载量'];
+                        if (!data[0] || !requiredColumns.every(col => col in data[0])) {
+                            throw new Error(`输入文件缺少必需的列，请确保包含: ${requiredColumns.join(', ')}`);
+                        }
+
+                        // Calculate metrics
+                        const totalMaterials = data.length;
+                        const subtopics = new Set(data.map(row => row['自定义目录路径']).filter(Boolean));
+                        const totals = data.reduce((acc, row) => {
+                            acc.views += Number(row['文档浏览量']) || 0;
+                            acc.downloads += Number(row['文档下载量']) || 0;
+                            return acc;
+                        }, { views: 0, downloads: 0 });
+
+                        // Calculate monthly updates
+                        granularMonthlyUpdateData = {};
+                        data.forEach(row => {
+                            const updateTime = row['文档更新时间'];
+                            if (updateTime && typeof updateTime === 'string') {
+                                const month = updateTime.substring(0, 7); // YYYY-MM
+                                granularMonthlyUpdateData[month] = (granularMonthlyUpdateData[month] || 0) + 1;
+                            }
+                        });
+
+                        // Update UI
+                        document.getElementById(`total-subtopics-${tabId}`).textContent = subtopics.size.toLocaleString();
+                        document.getElementById(`total-materials-${tabId}`).textContent = totalMaterials.toLocaleString();
+                        document.getElementById(`total-views-${tabId}`).textContent = totals.views.toLocaleString();
+                        document.getElementById(`total-downloads-${tabId}`).textContent = totals.downloads.toLocaleString();
+
+                        // Populate month selector
+                        const monthSelectorEl = document.getElementById(`month-selector-${tabId}`);
+                        const monthlyUpdatesEl = document.getElementById(`monthly-updates-${tabId}`);
+                        monthSelectorEl.innerHTML = '';
+                        const sortedMonths = Object.keys(granularMonthlyUpdateData).sort().reverse();
+                        if (sortedMonths.length > 0) {
+                            sortedMonths.forEach(month => {
+                                const option = document.createElement('option');
+                                option.value = month;
+                                option.textContent = month;
+                                monthSelectorEl.appendChild(option);
+                            });
+                            monthlyUpdatesEl.textContent = (granularMonthlyUpdateData[sortedMonths[0]] || 0).toLocaleString();
+                            monthSelectorEl.onchange = (event) => {
+                                monthlyUpdatesEl.textContent = (granularMonthlyUpdateData[event.target.value] || 0).toLocaleString();
+                            };
+                        } else {
+                            const option = document.createElement('option');
+                            option.textContent = '无有效月份数据';
+                            monthSelectorEl.appendChild(option);
+                            monthlyUpdatesEl.textContent = 0;
+                        }
+
+                        resultsContainer.classList.remove('content-hidden');
+
+                        // Generate distribution analysis
+                        generateDistributionAnalysis(tabId);
+                    } catch (error) {
+                        console.error("处理颗粒化材料数据时出错:", error);
+                        showError(error.message || "处理文件时发生未知错误。");
+                    } finally {
+                        loadingIndicator.classList.add('content-hidden');
+                        if(controlsBtn) controlsBtn.disabled = false;
+                    }
+                }, 100); // 100ms delay
+            }
+
+            // --- High-Level Communication Analysis Functions ---
+            function analyzeHighLevelData() {
+                if (!eplusHighLevelRawData || eplusHighLevelRawData.length < 2) {
+                    alert('请先上传有效的数据文件。'); return;
+                }
+                
+                const headers = eplusHighLevelRawData[0].map(h => h ? h.trim() : '');
+                const activityTypeIndex = headers.indexOf('Activity Type');
+                const l1PosIndex = headers.indexOf('L1 Position');
+                const attendeesIndex = headers.indexOf('军团与会人');
+
+                if (activityTypeIndex === -1 || l1PosIndex === -1 || attendeesIndex === -1) {
+                    alert('错误：Excel文件中缺少必要的列“Activity Type”、“L1 Position”或“军团与会人”。'); return;
+                }
+
+                const l1PosKeywords = ['cxo', 'board', 'generalmanager', 'chairman', '省部级正职', '省部级副职', '厅局级正职', '副院长'];
+                const leaderNames = personnelData.filter(p => (p.notes || '').toLowerCase().includes('at') || (p.notes || '').includes('片总')).map(p => p.name);
+
+                const filtered = eplusHighLevelRawData.slice(1).map(row => {
+                    const activityType = (row[activityTypeIndex] || '').toLowerCase();
+                    const l1Pos = (row[l1PosIndex] || '').toLowerCase();
+                    const typeMatch = activityType === 'executive communication';
+                    const positionMatch = l1PosKeywords.some(keyword => l1Pos.includes(keyword));
+                    
+                    if (typeMatch || positionMatch) {
+                        const attendees = row[attendeesIndex] || '';
+                        const leaderParticipated = leaderNames.some(name => attendees.includes(name));
+                        return [...row, leaderParticipated];
+                    }
+                    return null;
+                }).filter(Boolean);
+                
+                highLevelFilteredData = [[...eplusHighLevelRawData[0], 'LeaderParticipated'], ...filtered];
+                
+                renderHighLevelStatsTables(highLevelFilteredData);
+                document.getElementById('filter-controls-container-eplus-high-level').classList.remove('content-hidden');
+                document.getElementById('details-container-eplus-high-level').classList.remove('content-hidden');
+                
+                activeRegionFilter = 'all';
+                document.getElementById('consider-legion-checkbox').checked = false;
+                document.getElementById('legion-filter-options-container').classList.add('content-hidden');
+                activeLegionFilter = 'ignore';
+                renderHighLevelAnalysisResult();
+            }
+            
+            function renderHighLevelStatsTables(data) {
+                const container = document.getElementById('stats-tables-container-eplus-high-level');
+                const headers = data[0].map(h => h ? h.trim() : '');
+                const dateIndex = headers.indexOf('Date');
+                const countryIndex = headers.indexOf('Country');
+                const isLegionIndex = headers.indexOf('是否军团人员');
+                const leaderParticipatedIndex = headers.indexOf('LeaderParticipated');
+
+                if (dateIndex === -1 || countryIndex === -1 || isLegionIndex === -1) { container.innerHTML = `<p class="text-red-600">无法生成统计表：缺少Date, Country或是否军团人员列。</p>`; return; }
+                
+                const allData = data.slice(1);
+                const legionData = allData.filter(row => (row[isLegionIndex] || '').toString().trim().toUpperCase() === 'TRUE');
+                const leaderData = allData.filter(row => row[leaderParticipatedIndex] === true);
+
+                const thirteenPlusOneCountries = new Set(['Angola', 'Brazil', 'Egypt', 'Hong Kong SAR China', 'Hungary', 'Indonesia', 'Iraq', 'Kenya', 'Mexico', 'Philippines', 'Saudi Arabia', 'Senegal', 'South Africa', 'Thailand']);
+                const calculateStats = (dataset) => {
+                    const monthlyStats = Array.from({ length: 12 }, () => ({ global: 0, mainland: 0, overseas: 0, '13+1': 0, non13plus1: 0 }));
+                    dataset.forEach(row => {
+                        const dateStr = row[dateIndex];
+                        if (!dateStr) return;
+                        const date = new Date(dateStr);
+                        if (isNaN(date.getTime())) return;
+                        const month = date.getMonth();
+                        const country = (row[countryIndex] || '').trim();
+                        const isMainland = country === 'China';
+                        const is13plus1 = thirteenPlusOneCountries.has(country);
+                        monthlyStats[month].global++;
+                        if(isMainland) { monthlyStats[month].mainland++; } else { monthlyStats[month].overseas++; if(is13plus1) { monthlyStats[month]['13+1']++; } else { monthlyStats[month].non13plus1++; } }
+                    });
+                    return monthlyStats;
+                };
+
+                const allStats = calculateStats(allData);
+                const legionStats = calculateStats(legionData);
+                const leaderStats = calculateStats(leaderData);
+
+                const generateTableHTML = (title, statsData) => {
+                    let tableHTML = `<h3 class="text-xl font-semibold text-gray-800 mb-2">${title}</h3><div class="overflow-x-auto border border-gray-200 rounded-lg"><table class="min-w-full text-sm text-center"><thead class="bg-gray-100 font-semibold"><tr><th class="p-2 border">月度统计</th><th class="p-2 border">全球</th><th class="p-2 border">中国大陆</th><th class="p-2 border">海外</th><th class="p-2 border">13+1</th><th class="p-2 border">海外非13+1</th></tr></thead><tbody class="divide-y divide-gray-200">`;
+                    const totals = { global: 0, mainland: 0, overseas: 0, '13+1': 0, non13plus1: 0 };
+                    statsData.forEach((monthData, index) => {
+                        tableHTML += `<tr><td class="p-2 border font-medium">${index + 1}月</td><td class="p-2 border">${monthData.global}</td><td class="p-2 border">${monthData.mainland}</td><td class="p-2 border">${monthData.overseas}</td><td class="p-2 border">${monthData['13+1']}</td><td class="p-2 border">${monthData.non13plus1}</td></tr>`;
+                        Object.keys(totals).forEach(key => totals[key] += monthData[key]);
+                    });
+                    tableHTML += `<tr class="bg-gray-100 font-bold"><td class="p-2 border">汇总</td><td class="p-2 border">${totals.global}</td><td class="p-2 border">${totals.mainland}</td><td class="p-2 border">${totals.overseas}</td><td class="p-2 border">${totals['13+1']}</td><td class="p-2 border">${totals.non13plus1}</td></tr>`;
+                    tableHTML += `</tbody></table></div>`;
+                    return tableHTML;
+                };
+                container.innerHTML = `<div class="space-y-8">${generateTableHTML('高层交流月度统计', allStats)}${generateTableHTML('军团参与-高层交流月度统计', legionStats)}${generateTableHTML('军团领导参与-高层交流月度统计', leaderStats)}</div>`;
+            }
+
+            function renderHighLevelAnalysisResult() {
+                const container = document.getElementById('analysis-result-eplus-high-level');
+                if (!highLevelFilteredData) return;
+                const headers = highLevelFilteredData[0];
+                const dataRows = highLevelFilteredData.slice(1);
+                const countryIndex = headers.indexOf('Country');
+                const dateIndex = headers.indexOf('Date');
+                const isLegionIndex = headers.indexOf('是否军团人员');
+                const leaderParticipatedIndex = headers.indexOf('LeaderParticipated');
+                if (countryIndex === -1 || dateIndex === -1 || isLegionIndex === -1) { container.innerHTML = `<p class="text-red-600">错误：Excel文件中缺少必要的列。</p>`; return; }
+                const thirteenPlusOneCountries = new Set(['Angola', 'Brazil', 'Egypt', 'Hong Kong SAR China', 'Hungary', 'Indonesia', 'Iraq', 'Kenya', 'Mexico', 'Philippines', 'Saudi Arabia', 'Senegal', 'South Africa', 'Thailand']);
+                let regionFilteredData = dataRows;
+                if (activeRegionFilter === 'mainland') { regionFilteredData = dataRows.filter(row => (row[countryIndex] || '').trim() === 'China'); } else if (activeRegionFilter === 'overseas') { regionFilteredData = dataRows.filter(row => (row[countryIndex] || '').trim() !== 'China'); } else if (activeRegionFilter === '13plus1') { regionFilteredData = dataRows.filter(row => thirteenPlusOneCountries.has((row[countryIndex] || '').trim()));}
+                
+                let finalData = regionFilteredData;
+                if (activeLegionFilter !== 'ignore') {
+                    if (activeLegionFilter === 'yes') { finalData = regionFilteredData.filter(row => (row[isLegionIndex] || '').toString().trim().toUpperCase() === 'TRUE' && row[leaderParticipatedIndex] !== true); } else if (activeLegionFilter === 'leader') { finalData = regionFilteredData.filter(row => row[leaderParticipatedIndex] === true); } else if (activeLegionFilter === 'all') { finalData = regionFilteredData.filter(row => (row[isLegionIndex] || '').toString().trim().toUpperCase() === 'TRUE'); }
+                }
+
+                finalData.sort((a, b) => { const dateA = new Date(a[dateIndex]); const dateB = new Date(b[dateIndex]); if (isNaN(dateA.getTime())) return 1; if (isNaN(dateB.getTime())) return -1; return dateA - dateB; });
+                document.querySelectorAll('#region-filter-container button').forEach(btn => { btn.classList.toggle('filter-btn-active', btn.id === `filter-${activeRegionFilter}`); btn.classList.toggle('filter-btn-inactive', btn.id !== `filter-${activeRegionFilter}`); });
+                document.querySelectorAll('#legion-filter-options-container button').forEach(btn => { btn.classList.toggle('filter-btn-active', btn.id === `filter-legion-${activeLegionFilter}`); btn.classList.toggle('filter-btn-inactive', btn.id !== `filter-legion-${activeLegionFilter}`); });
+                
+                const chartContainer = document.getElementById('chart-container-eplus-high-level');
+                if (finalData.length === 0) { container.innerHTML = `<p class="text-gray-500 mt-2">当前筛选条件下无详细数据。</p>`; chartContainer.innerHTML = ''; if(highLevelChartInstance) highLevelChartInstance.dispose(); return; }
+                
+                const originalHeaders = headers.slice(0, -1);
+                const keyColumnNames = ["Date", "Country", "Activity Type", "L1 Position", "是否军团人员", "军团与会人"];
+                const keyColumnIndices = keyColumnNames.map(name => originalHeaders.indexOf(name));
+                if (keyColumnIndices.some(index => index === -1)) { const missingCols = keyColumnNames.filter((_, i) => keyColumnIndices[i] === -1); container.innerHTML = `<p class="text-red-600">错误：Excel文件中缺少必要的关键列: ${missingCols.join(', ')}</p>`; return; }
+                
+                let tableHTML = `<div class="overflow-x-auto border border-gray-200 rounded-lg max-h-[600px]"><table class="min-w-full divide-y divide-gray-200">`;
+                tableHTML += `<thead class="bg-gray-50 sticky top-0 z-10"><tr>`;
+                ["序号", ...keyColumnNames].forEach((header) => {
+                    tableHTML += `<th scope="col" class="px-2 py-1 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">${header || '空列'}</th>`;
+                });
+                tableHTML += `</tr></thead><tbody class="bg-white divide-y divide-gray-200">`;
+                finalData.forEach((originalRow, rowIndex) => {
+                    const newRowData = [ rowIndex + 1, ...keyColumnIndices.map(i => originalRow[i]) ];
+                    tableHTML += `<tr>`;
+                    newRowData.forEach((cellData) => {
+                        const content = cellData || '';
+                        tableHTML += `<td class="px-2 py-1 text-xs text-gray-700"><div class="cell-truncate" title="点击查看完整内容" onclick="showFullContent(this)">${content}</div></td>`;
+                    });
+                    tableHTML += `</tr>`;
+                });
+                tableHTML += `</tbody></table></div>`;
+                container.innerHTML = tableHTML;
+                renderHighLevelMonthlyChart(finalData, headers, activeRegionFilter);
+            }
+
+            function renderHighLevelMonthlyChart(data, headers, filterType) {
+                const chartContainer = document.getElementById('chart-container-eplus-high-level');
+                const dateIndex = headers.indexOf('Date');
+                const countryIndex = headers.indexOf('Country');
+                const thirteenPlusOneCountries = new Set(['Angola', 'Brazil', 'Egypt', 'Hong Kong SAR China', 'Hungary', 'Indonesia', 'Iraq', 'Kenya', 'Mexico', 'Philippines', 'Saudi Arabia', 'Senegal', 'South Africa', 'Thailand']);
+                let series = [];
+                let legendData = [];
+                const allMonths = new Set();
+                const getYearMonth = (dateStr) => { if (!dateStr) return null; const date = new Date(dateStr); if (isNaN(date.getTime())) return null; return `${date.getFullYear()}-${(date.getMonth() + 1).toString().padStart(2, '0')}`; };
+                data.forEach(row => { const yearMonth = getYearMonth(row[dateIndex]); if (yearMonth) allMonths.add(yearMonth); });
+                const sortedMonths = Array.from(allMonths).sort();
+                const calculateMonthlyCounts = (dataset, conditionFn = () => true) => { const counts = {}; dataset.filter(conditionFn).forEach(row => { const yearMonth = getYearMonth(row[dateIndex]); if (yearMonth) counts[yearMonth] = (counts[yearMonth] || 0) + 1; }); return sortedMonths.map(month => counts[month] || 0); };
+                const labelOption = { show: true, position: 'inside', formatter: (p) => p.value > 0 ? p.value : '' };
+
+                if (filterType === 'all' || filterType === 'overseas') {
+                    let subData1, subData2, legend1, legend2;
+                    if (filterType === 'all') {
+                        legend1 = '中国大陆'; legend2 = '海外';
+                        subData1 = calculateMonthlyCounts(data, row => (row[countryIndex] || '').trim() === 'China');
+                        subData2 = calculateMonthlyCounts(data, row => (row[countryIndex] || '').trim() !== 'China');
+                    } else { // overseas
+                        legend1 = '13+1'; legend2 = '非13+1海外';
+                        subData1 = calculateMonthlyCounts(data, row => thirteenPlusOneCountries.has((row[countryIndex] || '').trim()));
+                        subData2 = calculateMonthlyCounts(data, row => !thirteenPlusOneCountries.has((row[countryIndex] || '').trim()) && (row[countryIndex] || '').trim() !== 'China');
+                    }
+                    legendData = [legend1, legend2];
+                    series = [
+                        { name: legend1, type: 'bar', stack: 'total', emphasis: { focus: 'series' }, data: subData1, label: labelOption },
+                        { name: legend2, type: 'bar', stack: 'total', emphasis: { focus: 'series' }, data: subData2, label: labelOption }
+                    ];
+                } else { 
+                    const seriesName = filterType === 'mainland' ? '中国大陆' : '13+1';
+                    legendData = [seriesName];
+                    const seriesData = calculateMonthlyCounts(data);
+                    series = [{ name: seriesName, type: 'bar', data: seriesData, label: { show: true, position: 'top', formatter: (p) => p.value > 0 ? p.value : '' } }];
+                }
+
+                if (highLevelChartInstance) highLevelChartInstance.dispose();
+                highLevelChartInstance = echarts.init(chartContainer);
+                const option = {
+                    title: { text: '高层交流月度分布趋势', left: 'center' },
+                    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+                    legend: { data: legendData, top: 30 },
+                    grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true, top: 70 },
+                    xAxis: [{ type: 'category', data: sortedMonths }],
+                    yAxis: [{ type: 'value' }],
+                    series: series.map(s => ({ ...s, itemStyle: { color: s.name === '中国大陆' ? '#C7000B' : s.name === '海外' ? '#005A9E' : s.name === '13+1' ? '#E87B00' : s.name === '非13+1海外' ? '#5C6773' : 'transparent' } }))
+                };
+                highLevelChartInstance.setOption(option);
+            }
+
+            // --- Company Visit Analysis Functions ---
+            function analyzeVisitData() {
+                if (!eplusVisitRawData || eplusVisitRawData.length < 2) {
+                    alert('请先上传有效的数据文件。'); return;
+                }
+
+                const headers = eplusVisitRawData[0].map(h => h ? String(h).trim() : '');
+                const statusIndex = headers.indexOf('活动状态');
+                
+                if (statusIndex === -1) {
+                    alert('错误：Excel文件中缺少必要的列“活动状态”。'); return;
+                }
+
+                const filtered = eplusVisitRawData.slice(1).map(row => {
+                    const status = row[statusIndex] || '';
+                    return (status === '待录入纪要' || status === '已完成') ? row : null;
+                }).filter(Boolean); // filter(Boolean) removes null entries
+
+                visitFilteredData = [eplusVisitRawData[0], ...filtered];
+                
+                document.getElementById('details-container-eplus-company-visit').classList.remove('content-hidden');
+                renderVisitAnalysisResult();
+            }
+
+            function getFirstDate(dateValue) {
+                if (!dateValue) return null;
+                // Handle Excel's numeric date format
+                if (typeof dateValue === 'number') {
+                    const jsDate = new Date((dateValue - 25569) * 86400 * 1000);
+                    if (!isNaN(jsDate.getTime())) return jsDate;
+                }
+                // Handle string dates, including comma-separated ones
+                const dateStr = String(dateValue).split(',')[0].trim();
+                const date = new Date(dateStr);
+                return isNaN(date.getTime()) ? null : date;
+            }
+
+            function renderVisitAnalysisResult() {
+                if (!visitFilteredData) return;
+
+                const headers = visitFilteredData[0];
+                const dataRows = visitFilteredData.slice(1);
+
+                const dateIndex = headers.indexOf('到达日期');
+                const fromIndex = headers.indexOf('客户来自');
+                const statusIndex = headers.indexOf('活动状态');
+                const unitIndex = headers.indexOf('来客单位');
+
+                if ([dateIndex, fromIndex, statusIndex, unitIndex].includes(-1)) {
+                    alert('错误：Excel文件中缺少关键列(到达日期, 客户来自, 活动状态, 来客单位)。');
+                    return;
+                }
+
+                // 1. Calculate Monthly Stats
+                const monthlyStats = Array.from({ length: 12 }, () => ({ domestic: 0, overseas: 0, total: 0 }));
+                const allMonths = new Set();
+                
+                dataRows.forEach(row => {
+                    const date = getFirstDate(row[dateIndex]);
+                    if (date) {
+                        const month = date.getMonth(); // 0-11
+                        const yearMonth = `${date.getFullYear()}-${(month + 1).toString().padStart(2, '0')}`;
+                        allMonths.add(yearMonth);
+
+                        const from = (row[fromIndex] || '').trim();
+                        if (from === '境内') {
+                            monthlyStats[month].domestic++;
+                        } else if (from === '境外') {
+                            monthlyStats[month].overseas++;
+                        }
+                        monthlyStats[month].total++;
+                    }
+                });
+
+                // 2. Render Stats Table
+                const statsContainer = document.getElementById('stats-tables-container-eplus-company-visit');
+                let statsTableHTML = `<h3 class="text-xl font-semibold text-gray-800 mb-2">公司考察月度统计</h3>
+                    <div class="overflow-x-auto border border-gray-200 rounded-lg">
+                        <table class="min-w-full text-sm text-center">
+                            <thead class="bg-gray-100 font-semibold">
+                                <tr>
+                                    <th class="p-2 border">月度</th>
+                                    <th class="p-2 border">境内</th>
+                                    <th class="p-2 border">境外</th>
+                                    <th class="p-2 border">总和</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-200">`;
+                
+                const totals = { domestic: 0, overseas: 0, total: 0 };
+                monthlyStats.forEach((monthData, index) => {
+                    statsTableHTML += `<tr>
+                        <td class="p-2 border font-medium">${index + 1}月</td>
+                        <td class="p-2 border">${monthData.domestic}</td>
+                        <td class="p-2 border">${monthData.overseas}</td>
+                        <td class="p-2 border">${monthData.total}</td>
+                    </tr>`;
+                    totals.domestic += monthData.domestic;
+                    totals.overseas += monthData.overseas;
+                    totals.total += monthData.total;
+                });
+
+                statsTableHTML += `<tr class="bg-gray-100 font-bold">
+                        <td class="p-2 border">汇总</td>
+                        <td class="p-2 border">${totals.domestic}</td>
+                        <td class="p-2 border">${totals.overseas}</td>
+                        <td class="p-2 border">${totals.total}</td>
+                    </tr></tbody></table></div>`;
+                statsContainer.innerHTML = statsTableHTML;
+
+                // 3. Render Details Table
+                const detailsContainer = document.getElementById('analysis-result-eplus-company-visit');
+                let detailsTableHTML = `<div class="overflow-x-auto border border-gray-200 rounded-lg max-h-[600px]"><table class="min-w-full divide-y divide-gray-200">
+                    <thead class="bg-gray-50 sticky top-0 z-10">
+                        <tr>
+                            <th class="px-2 py-1 text-left text-xs font-semibold text-gray-600 uppercase">序号</th>
+                            <th class="px-2 py-1 text-left text-xs font-semibold text-gray-600 uppercase">到达日期</th>
+                            <th class="px-2 py-1 text-left text-xs font-semibold text-gray-600 uppercase">活动状态</th>
+                            <th class="px-2 py-1 text-left text-xs font-semibold text-gray-600 uppercase">客户来自</th>
+                            <th class="px-2 py-1 text-left text-xs font-semibold text-gray-600 uppercase">来客单位</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200">`;
+
+                dataRows.sort((a, b) => {
+                    const dateA = getFirstDate(a[dateIndex]);
+                    const dateB = getFirstDate(b[dateIndex]);
+                    if (!dateA) return 1; if (!dateB) return -1;
+                    return dateA - dateB;
+                });
+
+                dataRows.forEach((row, index) => {
+                    const date = getFirstDate(row[dateIndex]);
+                    const dateString = date ? date.toISOString().split('T')[0] : '无效日期';
+                    detailsTableHTML += `<tr>
+                        <td class="px-2 py-1 text-xs text-gray-700">${index + 1}</td>
+                        <td class="px-2 py-1 text-xs text-gray-700">${dateString}</td>
+                        <td class="px-2 py-1 text-xs text-gray-700">${row[statusIndex] || ''}</td>
+                        <td class="px-2 py-1 text-xs text-gray-700">${row[fromIndex] || ''}</td>
+                        <td class="px-2 py-1 text-xs text-gray-700"><div class="cell-truncate" title="点击查看完整内容" onclick="showFullContent(this)">${row[unitIndex] || ''}</div></td>
+                    </tr>`;
+                });
+                detailsTableHTML += `</tbody></table></div>`;
+                detailsContainer.innerHTML = detailsTableHTML;
+
+                // 4. Render Chart
+                const sortedMonths = Array.from(allMonths).sort();
+                renderVisitMonthlyChart(monthlyStats, sortedMonths);
+            }
+
+            function renderVisitMonthlyChart(stats, sortedMonths) {
+                const chartContainer = document.getElementById('chart-container-eplus-company-visit');
+                if (visitChartInstance) visitChartInstance.dispose();
+                visitChartInstance = echarts.init(chartContainer);
+
+                // Filter stats to only include months that are present in the data
+                const monthIndices = sortedMonths.map(ym => parseInt(ym.split('-')[1], 10) - 1);
+                const domesticData = monthIndices.map(i => stats[i].domestic);
+                const overseasData = monthIndices.map(i => stats[i].overseas);
+
+                const option = {
+                    title: { text: '公司考察月度分布（境内/境外）', left: 'center' },
+                    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+                    legend: { data: ['境内', '境外'], top: 30 },
+                    grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true, top: 70 },
+                    xAxis: [{ type: 'category', data: sortedMonths }],
+                    yAxis: [{ type: 'value' }],
+                    series: [
+                        { name: '境内', type: 'bar', stack: 'total', emphasis: { focus: 'series' }, data: domesticData, itemStyle: { color: '#C7000B' }, label: { show: true, position: 'inside', formatter: (p) => p.value > 0 ? p.value : '' } },
+                        { name: '境外', type: 'bar', stack: 'total', emphasis: { focus: 'series' }, data: overseasData, itemStyle: { color: '#005A9E' }, label: { show: true, position: 'inside', formatter: (p) => p.value > 0 ? p.value : '' } }
+                    ]
+                };
+                visitChartInstance.setOption(option);
+            }
+            // Generate distribution analysis and chart
+            function generateDistributionAnalysis(tabId) {
+                if (!granularRawData) return;
+
+                // Group data by 自定义目录路径
+                const categoryStats = {};
+                granularRawData.forEach(row => {
+                    const category = row['自定义目录路径'] || '未分类';
+                    if (!categoryStats[category]) {
+                        categoryStats[category] = {
+                            views: 0,
+                            downloads: 0
+                        };
+                    }
+                    categoryStats[category].views += Number(row['文档浏览量']) || 0;
+                    categoryStats[category].downloads += Number(row['文档下载量']) || 0;
+                });
+
+                // Sort by downloads (descending)
+                const sortedCategories = Object.entries(categoryStats)
+                    .sort((a, b) => b[1].downloads - a[1].downloads);
+
+                // Generate distribution table
+                const tableContainer = document.getElementById(`distribution-table-${tabId}`);
+                let tableHTML = `<div class="overflow-x-auto border border-gray-200 rounded-lg">
+                    <table class="min-w-full text-sm">
+                        <thead class="bg-gray-100 font-semibold">
+                            <tr>
+                                <th class="p-2 border text-left">CXO颗粒化材料类别</th>
+                                <th class="p-2 border text-center">浏览量</th>
+                                <th class="p-2 border text-center">下载量</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-200">`;
+
+                sortedCategories.forEach(([category, stats]) => {
+                    tableHTML += `<tr>
+                        <td class="p-2 border text-left font-medium">${category}</td>
+                        <td class="p-2 border text-center">${stats.views.toLocaleString()}</td>
+                        <td class="p-2 border text-center">${stats.downloads.toLocaleString()}</td>
+                    </tr>`;
+                });
+
+                tableHTML += `</tbody></table></div>`;
+                tableContainer.innerHTML = tableHTML;
+
+                // Generate chart
+                renderDistributionChart(tabId, sortedCategories);
+            }
+
+            // Render distribution chart
+            function renderDistributionChart(tabId, sortedCategories) {
+                const chartContainer = document.getElementById(`distribution-chart-${tabId}`);
+                if (distributionChartInstance) distributionChartInstance.dispose();
+                distributionChartInstance = echarts.init(chartContainer);
+
+                const categories = sortedCategories.map(([category]) => category);
+                const viewsData = sortedCategories.map(([, stats]) => stats.views);
+                const downloadsData = sortedCategories.map(([, stats]) => stats.downloads);
+
+                const option = {
+                    title: {
+                        text: 'CXO颗粒化材料下载次数',
+                        left: 'center',
+                        textStyle: {
+                            fontSize: 18,
+                            fontWeight: 'bold'
+                        }
+                    },
+                    tooltip: {
+                        trigger: 'axis',
+                        axisPointer: {
+                            type: 'shadow'
+                        }
+                    },
+                    legend: {
+                        data: ['浏览量', '下载量'],
+                        top: 40
+                    },
+                    grid: {
+                        left: '3%',
+                        right: '4%',
+                        bottom: '15%',
+                        containLabel: true,
+                        top: 80
+                    },
+                    xAxis: {
+                        type: 'category',
+                        data: categories,
+                        axisLabel: {
+                            rotate: 45,
+                            fontSize: 10
+                        }
+                    },
+                    yAxis: {
+                        type: 'value',
+                        name: '次数'
+                    },
+                    series: [
+                        {
+                            name: '下载量',
+                            type: 'bar',
+                            data: downloadsData,
+                            itemStyle: {
+                                color: '#FF8C00'
+                            },
+                            label: {
+                                show: true,
+                                position: 'top',
+                                formatter: (params) => params.value > 0 ? params.value : ''
+                            }
+                        },
+                        {
+                            name: '浏览量',
+                            type: 'bar',
+                            data: viewsData,
+                            itemStyle: {
+                                color: '#4A90E2'
+                            },
+                            label: {
+                                show: true,
+                                position: 'top',
+                                formatter: (params) => params.value > 0 ? params.value : ''
+                            }
+                        }
+                    ]
+                };
+
+                distributionChartInstance.setOption(option);
+            }
+            // --- Initial Load ---
+            initializeTabs();
+        });
+    </script>
+</body>
+</html>
